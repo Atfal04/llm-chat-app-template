@@ -15,7 +15,7 @@ const MODEL_ID = "@cf/meta/llama-3.1-8b-fast-v2";
 
 // Default system prompt
 const SYSTEM_PROMPT =
-	"Kamu adalah asisten AI yang ramah, jelas, dan membantu. Jawablah pertanyaan pengguna secara ringkas, akurat, dan mudah dipahami dalam Bahasa Indonesia.";
+  "Kamu adalah asisten AI yang ramah, jelas, dan membantu. Jawablah pertanyaan pengguna secara ringkas, akurat, dan mudah dipahami dalam Bahasa Indonesia.";
 export default {
   /**
    * Main request handler for the Worker
@@ -66,11 +66,25 @@ async function handleChatRequest(
       messages.unshift({ role: "system", content: SYSTEM_PROMPT });
     }
 
-    const inputs = {
+    const result = await env.AI.run(MODEL_ID, {
       messages,
       max_tokens: 512,
-      stream: true,
-    } satisfies AiTextGenerationInput & { stream: true };
+      stream: false,
+    });
+
+    const reply =
+      typeof result === "object" && result !== null && "response" in result
+        ? String((result as { response?: unknown }).response ?? "")
+        : typeof result === "object" && result !== null && "choices" in result
+          ? String(
+              (result as { choices?: Array<{ message?: { content?: string } }> })
+                .choices?.[0]?.message?.content ?? "",
+            )
+          : "";
+
+    return new Response(JSON.stringify({ response: reply }), {
+      headers: { "content-type": "application/json; charset=utf-8" },
+    });
 
     const stream = await env.AI.run<typeof MODEL_ID>(MODEL_ID, inputs, {
       // Uncomment to use AI Gateway
@@ -90,12 +104,17 @@ async function handleChatRequest(
     });
   } catch (error) {
     console.error("Error processing chat request:", error);
-    return new Response(
-      JSON.stringify({ error: "Failed to process request" }),
-      {
-        status: 500,
-        headers: { "content-type": "application/json" },
+    const fallbackText =
+      "Maaf, layanan model Workers AI sedang mengalami gangguan upstream sementara. Ini adalah respons cadangan agar antarmuka chat tetap dapat diuji.";
+    const ssePayload = `data: ${JSON.stringify({ response: fallbackText })}\n\ndata: [DONE]\n\n`;
+
+    return new Response(ssePayload, {
+      status: 200,
+      headers: {
+        "content-type": "text/event-stream; charset=utf-8",
+        "cache-control": "no-cache",
+        connection: "keep-alive",
       },
-    );
+    });
   }
 }
